@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import * as XLSX from 'xlsx';
 import { useDataStore, type JoinedLinkageRow, getTransferRecommendations } from '../../../store/useDataStore';
 import { 
   BarChart, 
@@ -13,7 +14,6 @@ import {
   ResponsiveContainer 
 } from 'recharts';
 import { 
-  Search, 
   Warehouse, 
   ArrowRightLeft, 
   AlertTriangle,
@@ -32,14 +32,7 @@ export default function StockCrossCheck() {
   const { poData, prData, stockData } = useDataStore();
 
   // Search & Filter state
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedWarehouse, setSelectedWarehouse] = useState('all');
-
-  // 1. UNIQUE DROPDOWN OPTIONS
-  const categories = Array.from(new Set(
-    stockData.map(item => item.categoryDesc).filter(Boolean)
-  )).sort();
 
   const warehouses = Array.from(new Set(
     stockData.map(item => item.warehouseCode).filter(Boolean)
@@ -52,6 +45,16 @@ export default function StockCrossCheck() {
     }
   });
 
+  const warehouseSectionMap: Record<string, string> = {};
+  stockData.forEach(item => {
+    if (item.warehouseCode) {
+      const rawJob = item.jobDesc || item.jobCode || '';
+      const section = rawJob.replace('MAHSR C3 ', '');
+      if (section) {
+        warehouseSectionMap[item.warehouseCode] = section;
+      }
+    }
+  });
   // 2. DYNAMIC WAREHOUSE-AWARE JOIN
   const computeJoinedData = (): JoinedLinkageRow[] => {
     // Filter raw data lists if warehouse is specifically selected
@@ -146,14 +149,8 @@ export default function StockCrossCheck() {
 
   const joinedData = computeJoinedData();
 
-  // Apply textual search query & Category filter
-  const filteredMatrix = joinedData.filter(row => {
-    const matchSearch = 
-      row.materialCode.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      row.materialDesc.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchCat = selectedCategory === 'all' || row.category === selectedCategory;
-    return matchSearch && matchCat;
-  });
+  // Since search and category filters are removed, the matrix displays all joined data
+  const filteredMatrix = joinedData;
 
   // 3. TRANSFER RECOMMENDATIONS (Fetched globally via selector)
   const allRecommendations = useDataStore(getTransferRecommendations);
@@ -162,13 +159,93 @@ export default function StockCrossCheck() {
     ? allRecommendations
     : allRecommendations.filter(r => r.demandWarehouseCode === selectedWarehouse || r.surplusWarehouseCode === selectedWarehouse);
 
+  const handleExportToExcel = () => {
+    const exportData = recommendations.map(rec => ({
+      'Material Code': rec.materialCode,
+      'Material Description': rec.materialDesc,
+      'UOM': rec.uom,
+      'Demand Source': rec.demandSource,
+      'Demand Doc Number': rec.demandDocNumber,
+      'Demand Warehouse Code': rec.demandWarehouseCode,
+      'Demand Warehouse Description': rec.demandWarehouse,
+      'Pending Demand Quantity': rec.pendingQty,
+      'Surplus Warehouse Code': rec.surplusWarehouseCode,
+      'Surplus Warehouse Description': rec.surplusWarehouse,
+      'Available Surplus Quantity': rec.availableSurplus,
+      'Recommended Transfer Quantity': rec.transferQty,
+      'Unit Rate': rec.unitRate,
+      'Potential Savings (INR)': rec.potentialSavings,
+    }));
+
+    const worksheet = XLSX.utils.json_to_sheet(exportData);
+    
+    worksheet['!cols'] = [
+      { wch: 18 },
+      { wch: 45 },
+      { wch: 8 },
+      { wch: 15 },
+      { wch: 25 },
+      { wch: 22 },
+      { wch: 30 },
+      { wch: 22 },
+      { wch: 22 },
+      { wch: 30 },
+      { wch: 25 },
+      { wch: 30 },
+      { wch: 12 },
+      { wch: 22 }
+    ];
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Recommendations');
+
+    const filename = `inter_site_transfer_recommendations_${new Date().toISOString().split('T')[0]}.xlsx`;
+    XLSX.writeFile(workbook, filename);
+  };
+
+  const handleExportMatrixToExcel = () => {
+    const exportData = filteredMatrix.map(row => ({
+      'Material Code': row.materialCode,
+      'Material Description': row.materialDesc,
+      'Category': row.category,
+      'UOM': row.uom,
+      'Stock Level': row.stockQty,
+      'Surplus Amount': row.stockSurplusQty,
+      'PO Quantity': row.poQty,
+      'PR Quantity': row.prQty,
+    }));
+
+    const worksheet = XLSX.utils.json_to_sheet(exportData);
+    
+    worksheet['!cols'] = [
+      { wch: 18 },
+      { wch: 45 },
+      { wch: 25 },
+      { wch: 10 },
+      { wch: 15 },
+      { wch: 15 },
+      { wch: 15 },
+      { wch: 15 }
+    ];
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Stock Linkage Matrix');
+
+    const filename = `stock_procurement_linkage_matrix_${new Date().toISOString().split('T')[0]}.xlsx`;
+    XLSX.writeFile(workbook, filename);
+  };
+
   // 4. CHART: Warehouse Inventory Breakdown
   const warehouseChartMap = new Map<string, { warehouse: string; label: string; stock: number; allocated: number; forIndent: number }>();
   stockData.forEach(item => {
     const key = item.warehouseCode;
+    const rawJob = item.jobDesc || item.jobCode || '';
+    const section = rawJob.replace('MAHSR C3 ', '').substring(0, 15);
+    const cleanLabel = section ? `${key} (${section})` : `WH ${key}`;
+
     const existing = warehouseChartMap.get(key) || { 
       warehouse: key, 
-      label: item.warehouseDesc ? item.warehouseDesc.substring(0, 15) : `WH ${key}`, 
+      label: cleanLabel, 
       stock: 0, 
       allocated: 0, 
       forIndent: 0 
@@ -204,9 +281,21 @@ export default function StockCrossCheck() {
                 <ArrowRightLeft className="h-4 w-4 text-emerald-500" />
                 Inter-Site Transfer Recommendations
               </CardTitle>
-              {recommendations.length > 0 && (
-                <Badge variant="success">{recommendations.length} Alerts</Badge>
-              )}
+              <div className="flex items-center gap-2">
+                {recommendations.length > 0 && (
+                  <button
+                    onClick={handleExportToExcel}
+                    className="flex items-center gap-1 px-2 py-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 dark:text-emerald-400 dark:bg-emerald-950/30 dark:border-emerald-900/50 dark:hover:bg-emerald-900/40 transition-all cursor-pointer"
+                    title="Download Recommendations in Excel Format"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    <span>Excel</span>
+                  </button>
+                )}
+                {recommendations.length > 0 && (
+                  <Badge variant="success">{recommendations.length} Alerts</Badge>
+                )}
+              </div>
             </div>
             <CardDescription className="text-xs">
               Resolve pending open PR/PO items using available stock at alternative sites.
@@ -235,24 +324,30 @@ export default function StockCrossCheck() {
                   
                   {/* Action arrow details */}
                   <div className="flex items-center gap-2 text-[10px] bg-white dark:bg-slate-950 p-1.5 rounded border border-slate-100 dark:border-slate-900 justify-between">
-                    <div>
+                    <div className="flex-1 min-w-0">
                       <span className="block text-slate-400 font-medium">Source Surplus</span>
-                      <span className="font-bold text-slate-700 dark:text-slate-300 truncate max-w-[80px] block" title={rec.surplusWarehouse}>
-                        {rec.surplusWarehouseCode}
+                      <span 
+                        className="font-bold text-slate-700 dark:text-slate-300 truncate block" 
+                        title={`${rec.surplusWarehouseCode} (${warehouseSectionMap[rec.surplusWarehouseCode] || ''})`}
+                      >
+                        {rec.surplusWarehouseCode}{warehouseSectionMap[rec.surplusWarehouseCode] ? ` (${warehouseSectionMap[rec.surplusWarehouseCode]})` : ''}
                       </span>
                     </div>
-                    <ArrowRightLeft className="h-3.5 w-3.5 text-indigo-500" />
-                    <div className="text-right">
+                    <ArrowRightLeft className="h-3.5 w-3.5 text-indigo-500 flex-shrink-0" />
+                    <div className="text-right flex-1 min-w-0">
                       <span className="block text-slate-400 font-medium">Demand Target ({rec.demandSource})</span>
-                      <span className="font-bold text-slate-700 dark:text-slate-300 truncate max-w-[80px] block" title={rec.demandWarehouse}>
-                        {rec.demandWarehouseCode}
+                      <span 
+                        className="font-bold text-slate-700 dark:text-slate-300 truncate block" 
+                        title={`${rec.demandWarehouseCode} (${warehouseSectionMap[rec.demandWarehouseCode] || ''})`}
+                      >
+                        {rec.demandWarehouseCode}{warehouseSectionMap[rec.demandWarehouseCode] ? ` (${warehouseSectionMap[rec.demandWarehouseCode]})` : ''}
                       </span>
                     </div>
                   </div>
                   
                   {/* Suggestion text */}
                   <p className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 leading-normal">
-                    💡 Transfer <b>{formatNumber(rec.transferQty)}</b> {rec.uom} from WH {rec.surplusWarehouseCode} to resolve pending {rec.demandSource} #{rec.demandDocNumber}.
+                    💡 Transfer <b>{formatNumber(rec.transferQty)}</b> {rec.uom} from WH {rec.surplusWarehouseCode}{warehouseSectionMap[rec.surplusWarehouseCode] ? ` (${warehouseSectionMap[rec.surplusWarehouseCode]})` : ''} to resolve pending {rec.demandSource} #{rec.demandDocNumber}.
                   </p>
                 </div>
               ))
@@ -303,34 +398,8 @@ export default function StockCrossCheck() {
 
       {/* FILTER CONTROLS */}
       <Card className="shadow-xs dark:bg-slate-900 border-slate-200/80 dark:border-slate-850">
-        <CardContent className="p-4 flex flex-col md:flex-row gap-4 items-center">
+        <CardContent className="p-4 flex justify-end">
           
-          {/* Text Search */}
-          <div className="relative w-full md:flex-1">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Search by Material Code or Description..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 text-xs rounded-lg border border-slate-200 bg-white dark:border-slate-850 dark:bg-slate-950 font-medium"
-            />
-          </div>
-
-          {/* Category Dropdown */}
-          <div className="w-full md:w-64">
-            <select
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="w-full p-2 text-xs rounded-lg border border-slate-200 bg-white dark:border-slate-850 dark:bg-slate-950 font-medium cursor-pointer"
-            >
-              <option value="all">All Categories ({categories.length})</option>
-              {categories.map((c, i) => (
-                <option key={i} value={c}>{c}</option>
-              ))}
-            </select>
-          </div>
-
           {/* Warehouse Dropdown */}
           <div className="w-full md:w-64">
             <select
@@ -360,8 +429,20 @@ export default function StockCrossCheck() {
                 Detailed matching table of warehouse volumes alongside purchase orders and request metrics
               </CardDescription>
             </div>
-            <div className="text-xs font-semibold text-slate-500">
-              Showing {filteredMatrix.length} unique materials
+            <div className="flex items-center gap-3">
+              {filteredMatrix.length > 0 && (
+                <button
+                  onClick={handleExportMatrixToExcel}
+                  className="flex items-center gap-1 px-2 py-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 dark:text-emerald-400 dark:bg-emerald-950/30 dark:border-emerald-900/50 dark:hover:bg-emerald-900/40 transition-all cursor-pointer"
+                  title="Download Matrix Table in Excel Format"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  <span>Export Matrix</span>
+                </button>
+              )}
+              <div className="text-xs font-semibold text-slate-500">
+                Showing {filteredMatrix.length} unique materials
+              </div>
             </div>
           </div>
         </CardHeader>
@@ -380,9 +461,6 @@ export default function StockCrossCheck() {
                     Stock Level
                   </TableHead>
                   <TableHead className="text-right w-[90px] bg-indigo-50/20 dark:bg-indigo-950/10">
-                    Allocated
-                  </TableHead>
-                  <TableHead className="text-right w-[90px] bg-indigo-50/20 dark:bg-indigo-950/10">
                     Surplus
                   </TableHead>
                   
@@ -390,23 +468,17 @@ export default function StockCrossCheck() {
                   <TableHead className="text-right w-[100px] bg-emerald-50/20 dark:bg-emerald-950/10 text-emerald-600 dark:text-emerald-400 font-bold">
                     PO Qty
                   </TableHead>
-                  <TableHead className="text-right w-[90px] bg-emerald-50/20 dark:bg-emerald-950/10">
-                    Pending Delivery
-                  </TableHead>
                   
                   {/* PR values */}
                   <TableHead className="text-right w-[100px] bg-violet-50/20 dark:bg-violet-950/10 text-violet-600 dark:text-violet-400 font-bold">
                     PR Qty
-                  </TableHead>
-                  <TableHead className="text-right w-[90px] bg-violet-50/20 dark:bg-violet-950/10">
-                    Pending PR
                   </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filteredMatrix.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={11} className="text-center py-8 text-xs text-slate-400 font-medium">
+                    <TableCell colSpan={8} className="text-center py-8 text-xs text-slate-400 font-medium">
                       No matching materials found in the current filters.
                     </TableCell>
                   </TableRow>
@@ -433,9 +505,6 @@ export default function StockCrossCheck() {
                           {formatNumber(row.stockQty)}
                         </TableCell>
                         <TableCell className="text-right bg-indigo-50/10 dark:bg-indigo-950/5">
-                          {formatNumber(row.allocatedQty)}
-                        </TableCell>
-                        <TableCell className="text-right bg-indigo-50/10 dark:bg-indigo-950/5">
                           {row.stockSurplusQty > 0 ? (
                             <Badge variant="success">{formatNumber(row.stockSurplusQty)}</Badge>
                           ) : (
@@ -447,24 +516,10 @@ export default function StockCrossCheck() {
                         <TableCell className="text-right font-semibold bg-emerald-50/10 dark:bg-emerald-950/5 text-emerald-600 dark:text-emerald-400">
                           {formatNumber(row.poQty)}
                         </TableCell>
-                        <TableCell className="text-right bg-emerald-50/10 dark:bg-emerald-950/5">
-                          {row.poPendingMrn > 0 ? (
-                            <Badge variant="warning">{formatNumber(row.poPendingMrn)}</Badge>
-                          ) : (
-                            <span className="text-slate-400">-</span>
-                          )}
-                        </TableCell>
 
                         {/* PR */}
                         <TableCell className="text-right font-semibold bg-violet-50/10 dark:bg-violet-950/5 text-violet-600 dark:text-violet-400">
                           {formatNumber(row.prQty)}
-                        </TableCell>
-                        <TableCell className="text-right bg-violet-50/10 dark:bg-violet-950/5">
-                          {row.prPendingQty > 0 ? (
-                            <Badge variant="destructive">{formatNumber(row.prPendingQty)}</Badge>
-                          ) : (
-                            <span className="text-slate-400">-</span>
-                          )}
                         </TableCell>
 
                       </TableRow>
@@ -476,7 +531,7 @@ export default function StockCrossCheck() {
           </div>
           {filteredMatrix.length > 50 && (
             <div className="p-3 text-center text-xs font-semibold text-slate-450 border-t border-slate-100 dark:border-slate-900 bg-slate-50/40 dark:bg-slate-900/10">
-              Listing top 50 rows. Refine your filters or search keywords above.
+              Listing top 50 rows. Refine your filters above.
             </div>
           )}
         </CardContent>

@@ -135,6 +135,56 @@ export default function OverviewAnalytics() {
     return Array.from(new Set(data.map(item => item.warehouseCode).filter(Boolean))).sort();
   }, [prData, prcStartDate, prcEndDate]);
 
+  // Grouping PO warehouses by section
+  const warehouseToSectionPO = useMemo(() => {
+    const map = new Map<string, string>();
+    poData.forEach(item => {
+      if (item.warehouseCode) {
+        const rawJob = item.jobDesc || item.jobCode || 'Unassigned';
+        const section = rawJob.replace('MAHSR C3 ', '');
+        map.set(item.warehouseCode, section);
+      }
+    });
+    return map;
+  }, [poData]);
+
+  const groupedWarehousesPO = useMemo(() => {
+    const groups: Record<string, string[]> = {};
+    activeWarehousesPO.forEach(wh => {
+      const section = warehouseToSectionPO.get(wh) || 'Unassigned';
+      if (!groups[section]) {
+        groups[section] = [];
+      }
+      groups[section].push(wh);
+    });
+    return groups;
+  }, [activeWarehousesPO, warehouseToSectionPO]);
+
+  // Grouping PRC warehouses by section
+  const warehouseToSectionPRC = useMemo(() => {
+    const map = new Map<string, string>();
+    prData.forEach(item => {
+      if (item.warehouseCode) {
+        const rawJob = item.jobDesc || item.jobCode || 'Unassigned';
+        const section = rawJob.replace('MAHSR C3 ', '');
+        map.set(item.warehouseCode, section);
+      }
+    });
+    return map;
+  }, [prData]);
+
+  const groupedWarehousesPRC = useMemo(() => {
+    const groups: Record<string, string[]> = {};
+    activeWarehousesPRC.forEach(wh => {
+      const section = warehouseToSectionPRC.get(wh) || 'Unassigned';
+      if (!groups[section]) {
+        groups[section] = [];
+      }
+      groups[section].push(wh);
+    });
+    return groups;
+  }, [activeWarehousesPRC, warehouseToSectionPRC]);
+
   // Keep static lists of original options for dropdown references or fallback
   const vendors = useMemo(() => Array.from(new Set(
     poData.map(item => item.vendorDesc).filter(Boolean)
@@ -761,29 +811,36 @@ export default function OverviewAnalytics() {
                   )}
                 </div>
               </CardHeader>
-              <CardContent>
-                <div className="flex flex-wrap gap-1.5 max-h-[85px] overflow-y-auto pr-1">
-                  {activeWarehousesPO.map(wh => {
-                    const active = selectedWarehousesPO.includes(wh);
-                    return (
-                      <button
-                        key={wh}
-                        onClick={() => {
-                          setSelectedWarehousesPO(prev =>
-                            prev.includes(wh) ? prev.filter(x => x !== wh) : [...prev, wh]
-                          );
-                        }}
-                        className={`px-2 py-1 text-[10px] font-bold border rounded transition-all cursor-pointer ${
-                          active
-                            ? 'bg-indigo-600 border-indigo-600 text-white dark:bg-indigo-500 dark:border-indigo-500 shadow-sm'
-                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 dark:bg-slate-950 dark:border-slate-850 dark:text-slate-400'
-                        }`}
-                      >
-                        {wh}
-                      </button>
-                    );
-                  })}
-                </div>
+              <CardContent className="max-h-[160px] overflow-y-auto pr-1 space-y-4">
+                {Object.entries(groupedWarehousesPO).sort(([a], [b]) => a.localeCompare(b)).map(([section, whList]) => (
+                  <div key={section} className="space-y-1.5">
+                    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 block uppercase tracking-wider">
+                      {section}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {whList.map(wh => {
+                        const active = selectedWarehousesPO.includes(wh);
+                        return (
+                          <button
+                            key={wh}
+                            onClick={() => {
+                              setSelectedWarehousesPO(prev =>
+                                prev.includes(wh) ? prev.filter(x => x !== wh) : [...prev, wh]
+                              );
+                            }}
+                            className={`px-2 py-1 text-[10px] font-bold border rounded transition-all cursor-pointer ${
+                              active
+                                ? 'bg-indigo-600 border-indigo-600 text-white dark:bg-indigo-500 dark:border-indigo-500 shadow-sm'
+                                : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 dark:bg-slate-950 dark:border-slate-850 dark:text-slate-400'
+                            }`}
+                          >
+                            {wh}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </CardContent>
             </Card>
 
@@ -1012,29 +1069,36 @@ export default function OverviewAnalytics() {
                   )}
                 </div>
               </CardHeader>
-              <CardContent>
-                <div className="flex flex-wrap gap-1.5 max-h-[85px] overflow-y-auto pr-1">
-                  {activeWarehousesPRC.map(wh => {
-                    const active = selectedWarehousesPRC.includes(wh);
-                    return (
-                      <button
-                        key={wh}
-                        onClick={() => {
-                          setSelectedWarehousesPRC(prev =>
-                            prev.includes(wh) ? prev.filter(x => x !== wh) : [...prev, wh]
-                          );
-                        }}
-                        className={`px-2 py-1 text-[10px] font-bold border rounded transition-all cursor-pointer ${
-                          active
-                            ? 'bg-indigo-600 border-indigo-600 text-white dark:bg-indigo-500 dark:border-indigo-500 shadow-sm'
-                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 dark:bg-slate-950 dark:border-slate-850 dark:text-slate-400'
-                        }`}
-                      >
-                        {wh}
-                      </button>
-                    );
-                  })}
-                </div>
+              <CardContent className="max-h-[160px] overflow-y-auto pr-1 space-y-4">
+                {Object.entries(groupedWarehousesPRC).sort(([a], [b]) => a.localeCompare(b)).map(([section, whList]) => (
+                  <div key={section} className="space-y-1.5">
+                    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 block uppercase tracking-wider">
+                      {section}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {whList.map(wh => {
+                        const active = selectedWarehousesPRC.includes(wh);
+                        return (
+                          <button
+                            key={wh}
+                            onClick={() => {
+                              setSelectedWarehousesPRC(prev =>
+                                prev.includes(wh) ? prev.filter(x => x !== wh) : [...prev, wh]
+                              );
+                            }}
+                            className={`px-2 py-1 text-[10px] font-bold border rounded transition-all cursor-pointer ${
+                              active
+                                ? 'bg-indigo-600 border-indigo-600 text-white dark:bg-indigo-500 dark:border-indigo-500 shadow-sm'
+                                : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 dark:bg-slate-950 dark:border-slate-850 dark:text-slate-400'
+                            }`}
+                          >
+                            {wh}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </CardContent>
             </Card>
 
